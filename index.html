@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="ms">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kehadiran — Guru Lite v3 (Full)</title>
+<style>
+:root{--bg:#f6f9ff;--ink:#0b1b2b;--muted:#667085;--card:#fff;--border:#e6eef8;--accent:#2563eb}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);font-family:ui-sans-serif,-apple-system,Segoe UI,Roboto,Helvetica,Arial;color:var(--ink)}
+.container{max-width:1000px;margin:auto;padding:1rem}
+h1{margin:.2rem 0 1rem 0;font-size:1.4rem}
+.card{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:1rem;box-shadow:0 8px 22px rgba(10,45,90,.06);margin-bottom:1rem}
+.row{display:flex;gap:.6rem;flex-wrap:wrap;align-items:center}
+label{display:flex;flex-direction:column;gap:.35rem;font-size:.95rem}
+input,select,button,textarea{font:inherit;padding:.6rem .8rem;border-radius:.6rem;border:1px solid var(--border)}
+button.primary{background:var(--accent);color:#fff;border-color:var(--accent)}button.ghost{background:transparent}
+.hint{color:var(--muted);font-size:.9rem}
+.tbl-wrap{max-height:60vh;overflow:auto;border:1px solid var(--border);border-radius:.6rem}
+table{border-collapse:collapse;width:100%}th,td{padding:.55rem .6rem;border-bottom:1px solid var(--border);text-align:left}
+th{background:#f1f5ff;position:sticky;top:0;z-index:1}
+.badge{display:inline-block;padding:.2rem .5rem;border:1px solid var(--border);border-radius:.5rem;background:#f8fafc}.small{font-size:.85rem}
+</style>
+</head>
+<body>
+<div class="container">
+  <h1>Kehadiran — <span class="hint">Guru Lite v3 (Full)</span></h1>
+
+  <section class="card">
+    <div class="row">
+      <label>Tarikh <input id="date" type="date"></label>
+      <label>Nama Guru <input id="teacher" placeholder="Contoh: Cikgu Aisyah"></label>
+      <label>Kelas <select id="kelas"></select></label>
+      <span class="badge">Enrolmen: <span id="enrol">0</span></span>
+      <span class="badge small">Disimpan: <span id="savedAt">—</span></span>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="row" style="justify-content:space-between">
+      <strong>Senarai Murid</strong>
+      <div class="row">
+        <button id="markAll">Tanda Semua Hadir</button>
+        <button id="save" class="primary">Simpan</button>
+        <button id="export">Eksport CSV</button>
+        <button id="shareCsv" class="ghost">Kongsi/Emel (CSV)</button>
+      </div>
+    </div>
+    <div class="tbl-wrap" style="margin-top:.6rem">
+      <table id="tbl"><thead><tr><th>#</th><th>Nama Murid</th><th>Kehadiran</th><th>Sebab (jika Tidak)</th></tr></thead><tbody></tbody></table>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="row" style="justify-content:space-between">
+      <strong>Roster Kelas (peranti ini)</strong>
+      <div class="row">
+        <button id="addClass">Tambah Kelas</button>
+        <button id="importRoster">Import Roster CSV</button>
+        <button id="exportRoster">Eksport Roster CSV</button>
+        <button id="resetRoster" class="ghost">Reset ke Contoh</button>
+      </div>
+    </div>
+    <div id="rosterWrap" style="margin-top:.6rem"></div>
+    <div class="hint">Format CSV roster: <code>kelas,nama</code> (satu murid setiap baris). Data tersimpan dalam peranti (localStorage).</div>
+  </section>
+</div>
+
+<script>
+(function(){
+  const KEY="att_guru_lite_v3_full";
+  const $=id=>document.getElementById(id);
+  const today=()=>new Date().toISOString().slice(0,10);
+  const REASONS=["Sakit","Urusan Keluarga","Cuti","Ponteng","Lewat","Aktiviti Luar","Lain-lain"];
+  const DEFAULT_ROSTER={"1 Marwah":["Ali","Aina","Aqil","Balqis"],"2 Safa":["Faris","Hana","Irfan","Mika"]};
+
+  let db=load()||{roster:DEFAULT_ROSTER,att:{}};
+  function save(){localStorage.setItem(KEY,JSON.stringify(db))}
+  function load(){try{return JSON.parse(localStorage.getItem(KEY)||'')}catch(e){return null}}
+  function attKey(d,k){return d+'::'+k}
+  function esc(s){return (s||'').replace(/[&<>\"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&quot;'}[m]))}
+  function fmtTime(s){try{return new Date(s).toLocaleString('ms-MY',{dateStyle:'medium',timeStyle:'short'})}catch(e){return s||''}}
+  function csvEscSemi(s){s=(s==null?'':String(s));return /[;\"\n]/.test(s)?('"'+s.replace(/\"/g,'""')+'"'):s}
+  function downloadBlob(c,n,t){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([c],{type:t||'text/plain'}));a.download=n;a.click();URL.revokeObjectURL(a.href)}
+
+  $('date').value=today();
+  $('teacher').value=localStorage.getItem(KEY+'_teacher')||'';
+  $('teacher').addEventListener('input',()=>localStorage.setItem(KEY+'_teacher',$('teacher').value||''));
+
+  // === Roster UI ===
+  function renderRoster(){
+    const wrap=$('rosterWrap'); wrap.innerHTML='';
+    Object.keys(db.roster).sort((a,b)=>a.localeCompare(b,'ms')).forEach(k=>{
+      const card=document.createElement('div'); card.className='card';
+      card.innerHTML=`<div class="row" style="justify-content:space-between"><strong>${esc(k)}</strong>
+        <div class="row">
+          <button data-k="${esc(k)}" class="addStu">Tambah Murid</button>
+          <button data-k="${esc(k)}" class="delClass">Padam Kelas</button>
+        </div></div>
+        <div style="margin-top:.4rem"><textarea class="ta" data-k="${esc(k)}" style="width:100%;min-height:140px">${db.roster[k].join('\n')}</textarea></div>`;
+      wrap.appendChild(card);
+    });
+    wrap.querySelectorAll('.ta').forEach(ta=>ta.addEventListener('input',e=>{
+      const k=e.target.getAttribute('data-k'); db.roster[k]=e.target.value.split('\n').map(s=>s.trim()).filter(Boolean); save(); if($('kelas').value===k){$('enrol').textContent=db.roster[k].length; renderTable();}
+    }));
+    wrap.querySelectorAll('.addStu').forEach(btn=>btn.onclick=e=>{const k=e.target.getAttribute('data-k'); db.roster[k].push('Nama Baharu'); save(); renderRoster(); if($('kelas').value===k) renderTable();});
+    wrap.querySelectorAll('.delClass').forEach(btn=>btn.onclick=e=>{const k=e.target.getAttribute('data-k'); if(!confirm('Padam kelas '+k+'?'))return; delete db.roster[k]; save(); renderRoster(); fillKelas(); renderTable();});
+  }
+  $('addClass').onclick=()=>{const k=prompt('Nama kelas baharu?'); if(!k) return; if(db.roster[k]) return alert('Kelas sudah wujud.'); db.roster[k]=[]; save(); renderRoster(); fillKelas();};
+  $('importRoster').onclick=()=>{const inp=document.createElement('input'); inp.type='file'; inp.accept='.csv'; inp.onchange=()=>{const f=inp.files[0]; if(!f) return; const r=new FileReader(); r.onload=()=>{
+      r.result.split(/\r?\n/).filter(Boolean).forEach(line=>{const [kelas,nama]=(line.split(',').map(s=>(s||'').trim())); if(!kelas||!nama) return; if(!db.roster[kelas]) db.roster[kelas]=[]; if(!db.roster[kelas].includes(nama)) db.roster[kelas].push(nama)});
+      save(); renderRoster(); fillKelas(); renderTable();
+    }; r.readAsText(f)}; inp.click();};
+  $('exportRoster').onclick=()=>{const lines=['kelas,nama']; Object.keys(db.roster).forEach(k=>db.roster[k].forEach(n=>lines.push(`${k},${n}`))); downloadBlob(lines.join('\r\n'),'roster_guru.csv','text/csv;charset=utf-8')};
+  $('resetRoster').onclick=()=>{if(confirm('Kembali ke roster contoh?')){db={roster:DEFAULT_ROSTER,att:{}}; save(); renderRoster(); fillKelas(); renderTable();}};
+
+  // === Main table ===
+  function fillKelas(){const sel=$('kelas'); sel.innerHTML=''; Object.keys(db.roster).sort((a,b)=>a.localeCompare(b,'ms')).forEach(k=>{const o=document.createElement('option'); o.value=k; o.textContent=k; sel.appendChild(o)}); if(sel.options.length) sel.value=sel.options[0].value; $('enrol').textContent=(db.roster[$('kelas').value]||[]).length;}
+  function renderTable(){
+    const kelas=$('kelas').value, date=$('date').value;
+    const names=(db.roster[kelas]||[]).slice().sort((a,b)=>a.localeCompare(b,'ms'));
+    const tb=document.querySelector('#tbl tbody'); tb.innerHTML='';
+    const pack=db.att[attKey(date,kelas)]||[]; const map=new Map(pack.map(r=>[r.name,r]));
+    $('enrol').textContent=names.length;
+    $('savedAt').textContent=(db.att[attKey(date,kelas)+'_ts']?fmtTime(db.att[attKey(date,kelas)+'_ts']):'—');
+    names.forEach((nm,i)=>{
+      const rec=map.get(nm)||{name:nm,hadir:1,sebab:''};
+      const tr=document.createElement('tr'); tr.innerHTML=`<td>${i+1}</td><td>${esc(nm)}</td>
+        <td><select data-n="${esc(nm)}" class="hadir"><option value="1"${rec.hadir?' selected':''}>Hadir</option><option value="0"${!rec.hadir?' selected':''}>Tidak</option></select></td>
+        <td><select data-n="${esc(nm)}" class="sebab">${REASONS.map(x=>`<option${rec.sebab===x?' selected':''}>${esc(x)}</option>`).join('')}</select></td>`;
+      tb.appendChild(tr);
+    });
+  }
+
+  $('kelas').addEventListener('change',renderTable);
+  $('date').addEventListener('change',renderTable);
+
+  $('markAll').onclick=()=>{document.querySelectorAll('#tbl select.hadir').forEach(s=>s.value='1')};
+
+  $('save').onclick=()=>{
+    const kelas=$('kelas').value, date=$('date').value;
+    const recs=[]; document.querySelectorAll('#tbl tbody tr').forEach(tr=>{
+      const n=tr.querySelector('.hadir').dataset.n;
+      const h=+tr.querySelector('.hadir').value;
+      const s=tr.querySelector('.sebab').value;
+      recs.push({name:n,hadir:h,sebab:s});
+    });
+    db.att[attKey(date,kelas)]=recs;
+    db.att[attKey(date,kelas)+'_ts']=new Date().toISOString();
+    save(); $('savedAt').textContent=fmtTime(db.att[attKey(date,kelas)+'_ts']); alert('Disimpan.');
+  };
+
+  function buildCSV(date,kelas,teacher,recs,enrol,savedAt){
+    const header='tarikh;kelas;murid;hadir;sebab;enrolmen;guru;saved_at\\r\\n';
+    const lines=recs.map(r=>[date,kelas,r.name,r.hadir,r.sebab,enrol,teacher,savedAt].map(csvEscSemi).join(';'));
+    return header+lines.join('\\r\\n');
+  }
+
+  $('export').onclick=()=>{
+    const kelas=$('kelas').value, date=$('date').value, teacher=$('teacher').value||'';
+    const recs=db.att[attKey(date,kelas)]; if(!recs) return alert('Sila simpan dahulu.');
+    const enrol=(db.roster[kelas]||[]).length; const savedAt=db.att[attKey(date,kelas)+'_ts']||new Date().toISOString();
+    const csv=buildCSV(date,kelas,teacher,recs,enrol,savedAt);
+    downloadBlob(csv,`guru_${kelas}_${date}.csv`,'text/csv;charset=utf-8');
+  };
+
+  $('shareCsv').onclick=async()=>{
+    const kelas=$('kelas').value, date=$('date').value, teacher=$('teacher').value||'';
+    const recs=db.att[attKey(date,kelas)]; if(!recs) return alert('Sila simpan dahulu.');
+    const enrol=(db.roster[kelas]||[]).length; const savedAt=db.att[attKey(date,kelas)+'_ts']||new Date().toISOString();
+    const csv=buildCSV(date,kelas,teacher,recs,enrol,savedAt); const filename=`guru_${kelas}_${date}.csv`;
+    try{
+      const file=new File([csv], filename, {type:'text/csv;charset=utf-8'});
+      if(navigator.canShare && navigator.canShare({files:[file]})){
+        await navigator.share({files:[file], title:'Data Kehadiran', text:`Kelas ${kelas} — ${date}`}); return;
+      }
+    }catch(e){}
+    downloadBlob(csv, filename, 'text/csv;charset=utf-8');
+  };
+
+  // init
+  renderRoster(); fillKelas(); renderTable();
+})();</script>
+</body>
+</html>
